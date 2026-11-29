@@ -53,6 +53,7 @@ services:
     environment:
       <<: *env
       API_HOST: 0.0.0.0
+      SOC_ADMIN: "1"  # seed / alerts / chaos / captions for demos (docs/API.md); off by default
     ports: ["8080:8080"]
     depends_on:
       temporal: {condition: service_healthy, required: false}

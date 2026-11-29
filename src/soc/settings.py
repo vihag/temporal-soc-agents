@@ -37,6 +37,7 @@ class Settings:
     fixtures_dir: Path = REPO_ROOT / "fixtures" / "scenarios"
     llm_rate_per_s: float = 5.0  # model calls per second, across all workers (server-enforced)
     search_attributes: bool = True  # index cases (CaseStatus/Assignee/Severity) for Visibility
+    soc_admin: bool = False  # SOC_ADMIN=1: the admin API (seed, alerts, chaos, captions) is on
 
     @classmethod
     def from_env(cls) -> Settings:

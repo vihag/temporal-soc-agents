@@ -211,7 +211,7 @@ async function chaos(target, code = 503){
     $('clog').textContent = `${new Date().toLocaleTimeString([], {hour12:false})} · ${r.message}`; toast('⚡ ' + r.message); }
   catch (e) { toast(e.message); }
 }
-async function seed(){ const r = await post('/api/seed'); toast(`Pushed ${r.pushed} alerts onto the queue (one is a duplicate). Intake picks them up within 2s.`); }
+async function seed(){ try { const r = await post('/api/seed'); toast(`Pushed ${r.pushed} alerts onto the queue (one is a duplicate). Intake picks them up within 2s.`); } catch (e) { toast(e.message); } }
 
 /* ---------- cases view ---------- */
 const STATUSES = ['ASSIGNED', 'TRIAGED', 'INVESTIGATING', 'DISPOSITION_PROPOSED', 'PARKED', 'ESCALATED', 'APPROVED', 'SUBMITTED', 'AUTO_RESOLVED', 'NEEDS_REVIEW'];
@@ -292,7 +292,7 @@ async function loadReport(){  // the shift report: a Temporal Schedule (durable 
     <div>${esc(counts)}</div><div class="small">Open by analyst: ${esc(load)}${l ? ' · at ' + hhmmss(l.at) : ''}</div>`;
 }
 
-/* ---------- demo director captions (soc demo run) ---------- */
+/* ---------- presenter captions (POST /api/caption, e.g. from github.com/vihag/temporal-soc-demo) ---------- */
 async function pollCaption(){
   const c = await api('/api/caption').catch(() => ({}));
   document.body.classList.toggle('cap', !!c.text); $('caption').classList.toggle('on', !!c.text);

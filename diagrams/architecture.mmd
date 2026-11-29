@@ -1,7 +1,8 @@
 flowchart LR
   subgraph clients [Analyst]
     UI[Case console]
-    CLI[CLI / demo director]
+    CLI[CLI]
+    Demo["temporal-soc-demo (separate repo): black-box director"]
   end
   subgraph app [Your processes]
     API[analyst-api + /codec]
@@ -21,6 +22,7 @@ flowchart LR
   Grok[xAI Grok when a key is set]
   UI --> API
   CLI --> API
+  Demo -->|published HTTP API only| API
   API -->|Updates, Queries, list queries| temporal
   Worker -->|"poll task queues; payloads encrypted when SOC_CODEC_KEY is set"| temporal
   Worker --> Queue
