@@ -10,7 +10,6 @@
     python -m soc park case-SPL-2026-1006 120 --analyst aisha
     python -m soc ask case-SPL-2026-1003 "exemption tickets this week for this user?"
     python -m soc simulate --all      # five narrated self-driving scenarios
-    python -m soc demo run [--fast]   # play demo/runbook.yaml against the console (--fast: e2e)
     python -m soc grok-smoke          # one live Grok call; exits 2 if XAI_API_KEY is unset
 
 The CLI talks to Temporal directly (start, Query, Update); it never holds case state itself.
@@ -176,11 +175,6 @@ def main() -> None:
     c = sub.add_parser("chaos")
     c.add_argument("target", choices=["queue", "splunk", "grok", "grok429", "soar"])
     c.add_argument("seconds", type=float)
-    dr = sub.add_parser("demo")
-    dr.add_argument("action", choices=["run"])
-    dr.add_argument("--fast", action="store_true", help="no presenter pauses (the e2e test)")
-    dr.add_argument("--runbook", default="demo/runbook.yaml")
-    dr.add_argument("--api", default="http://127.0.0.1:8080")
     s = sub.add_parser("simulate")
     s.add_argument("names", nargs="*", help="any of: " + ", ".join(SIMULATIONS))
     s.add_argument("--all", action="store_true")
@@ -193,11 +187,6 @@ def main() -> None:
             from soc.api import serve
 
             return serve(args.with_worker)
-        case "demo":
-            from soc.director import Director
-
-            director = Director(args.api, fast=args.fast)
-            coro = director.run(Director.load(args.runbook))
         case "grok-smoke":
             raise SystemExit(asyncio.run(grok_smoke()))
         case "worker":

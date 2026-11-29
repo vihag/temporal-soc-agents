@@ -2,6 +2,10 @@
 
 No case state lives here; refresh the page, restart this process, the Workflow still has it.
 Run: python -m soc api [--with-worker]  ->  http://127.0.0.1:8080
+
+This API is the app's published contract (contracts/openapi.json, docs/API.md). The routes
+tagged `admin` (seed, alerts, chaos, captions) exist for demos and black-box tests; they answer
+403 unless SOC_ADMIN=1.
 """
 
 from __future__ import annotations
@@ -9,13 +13,13 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from google.protobuf import json_format
@@ -33,11 +37,26 @@ from temporalio.service import RPCError
 from soc import activities, intake, workflow
 from soc.chaos import Chaos
 from soc.codec import EncryptionCodec
+from soc.contract import (
+    CONTRACT_VERSION,
+    Accepted,
+    AlertRef,
+    Caption,
+    CaseList,
+    CaseRef,
+    History,
+    Intake,
+    Message,
+    Meta,
+    Pushed,
+    Report,
+)
 from soc.history import HistoryBars
 from soc.intake import INTAKE_ID, IntakeWorkflow
 from soc.models import (
     ROSTER,
     AskRequest,
+    Case,
     DecisionRequest,
     ParkRequest,
     ReassignRequest,
@@ -51,7 +70,11 @@ from soc.visibility import ASSIGNEE, CASE_STATUS, SEVERITY, case_query
 from soc.worker import WorkerSupervisor, bootstrap, quiet_expected_faults
 from soc.workflow import CaseInvestigationWorkflow
 
-app = FastAPI(title="SOC case console")
+app = FastAPI(
+    title="SOC case console",
+    version=CONTRACT_VERSION,
+    description="Analyst API of temporal-soc-agents. Case status values are the `Status` enum.",
+)
 app.add_middleware(  # lets the Temporal UI (another origin) call /codec
     CORSMiddleware,
     allow_origins=os.environ.get("CODEC_CORS_ORIGINS", "http://localhost:8233").split(","),
@@ -70,6 +93,22 @@ async def client() -> Client:
     global _client
     _client = _client or await connect()
     return _client
+
+
+def admin_only() -> None:
+    """Admin routes (seed, alerts, chaos, captions) are off unless SOC_ADMIN=1."""
+    if not Settings.from_env().soc_admin:
+        raise HTTPException(403, "admin API is off: start the app with SOC_ADMIN=1")
+
+
+admin = APIRouter(tags=["admin"], dependencies=[Depends(admin_only)])
+
+
+@dataclass
+class CaseView(Case):
+    """`get_case` plus whether a human decision is being awaited right now."""
+
+    approval_pending: bool = False
 
 
 class StartBody(BaseModel):
@@ -115,7 +154,7 @@ async def index() -> FileResponse:
     return FileResponse(Path(__file__).parent / "ui" / "index.html")
 
 
-@app.get("/api/meta")
+@app.get("/api/meta", response_model=Meta)
 async def meta() -> dict[str, Any]:
     c = await client()
     ui = os.environ.get("TEMPORAL_UI_URL", "http://localhost:8233")
@@ -124,6 +163,7 @@ async def meta() -> dict[str, Any]:
         "simulations": [{"name": s.name, "story": s.story} for s in SIMULATIONS.values()],
         "roster": list(ROSTER),
         "worker_in_process": _supervisor is not None,
+        "admin": Settings.from_env().soc_admin,
     }
 
 
@@ -134,7 +174,7 @@ async def source(module: str) -> str:
     return inspect.getsource(modules[module])
 
 
-@app.get("/api/cases")
+@app.get("/api/cases", response_model=CaseList)
 async def list_cases(status: str = "", assignee: str = "") -> dict[str, Any]:
     """The case queue: one Visibility list query on the case search attributes."""
     c = await client()
@@ -186,7 +226,7 @@ async def _query(c: Client, wf_id: str) -> dict[str, Any]:
     return asdict(await c.get_workflow_handle(wf_id).query(CaseInvestigationWorkflow.get_case))
 
 
-@app.post("/api/cases")
+@app.post("/api/cases", response_model=CaseRef)
 async def start_case(body: StartBody) -> dict[str, str]:
     settings, c = Settings.from_env(), await client()
     alert_id = Scenario.load(body.scenario, settings.fixtures_dir).alert["alert_id"]
@@ -199,7 +239,7 @@ async def start_case(body: StartBody) -> dict[str, str]:
     return {"id": handle.id}
 
 
-@app.get("/api/cases/{wf_id}")
+@app.get("/api/cases/{wf_id}", response_model=CaseView)
 async def get_case(wf_id: str) -> dict[str, Any]:
     handle = (await client()).get_workflow_handle(wf_id)
     try:
@@ -210,42 +250,62 @@ async def get_case(wf_id: str) -> dict[str, Any]:
     return case | {"approval_pending": pending.pending}
 
 
-@app.post("/api/cases/{wf_id}/{action}")
-async def act(wf_id: str, action: str, body: ActionBody) -> dict[str, Any]:
-    """decide | reassign | park | unpark | ask, each a validated Workflow Update.
-
-    `ask` returns as soon as the Workflow accepts it: the agent runs as a child Workflow and its
-    answer lands on the case timeline (the UI keeps polling)."""
-    handle = (await client()).get_workflow_handle(wf_id)
-    wf = CaseInvestigationWorkflow
+async def _update(wf_id: str, update: Any, arg: Any) -> dict[str, Any]:
+    """Run one validated Workflow Update; a refusal (validator or closed case) is a 409."""
     try:
-        match action:
-            case "decide":
-                req = DecisionRequest(body.decision, body.analyst_id, body.rationale)  # type: ignore[arg-type]
-                return asdict(await handle.execute_update(wf.decide, req))
-            case "reassign":
-                req2 = ReassignRequest(body.to_analyst, body.analyst_id, body.reason)
-                return asdict(await handle.execute_update(wf.reassign, req2))
-            case "park":
-                req3 = ParkRequest(body.seconds, body.analyst_id, body.reason)
-                return asdict(await handle.execute_update(wf.park, req3))
-            case "unpark":
-                return asdict(await handle.execute_update(wf.unpark, body.analyst_id))
-            case "ask":
-                await handle.start_update(
-                    wf.ask,
-                    AskRequest(body.question, body.analyst_id),
-                    wait_for_stage=WorkflowUpdateStage.ACCEPTED,
-                )
-                return {"accepted": True}
+        return asdict(await (await client()).get_workflow_handle(wf_id).execute_update(update, arg))
     except WorkflowUpdateFailedError as err:  # the validator said no; nothing was recorded
         raise HTTPException(409, str(err.cause or err)) from err
     except RPCError as err:  # e.g. the case already finished
         raise HTTPException(409, err.message) from err
-    raise HTTPException(404, f"unknown action {action}")
 
 
-@app.get("/api/intake")
+WF = CaseInvestigationWorkflow
+
+
+@app.post("/api/cases/{wf_id}/decide", response_model=Case)
+async def decide(wf_id: str, body: ActionBody) -> dict[str, Any]:
+    """Approve or reject the proposed disposition (assignee only)."""
+    req = DecisionRequest(body.decision, body.analyst_id, body.rationale)  # type: ignore[arg-type]
+    return await _update(wf_id, WF.decide, req)
+
+
+@app.post("/api/cases/{wf_id}/reassign", response_model=Case)
+async def reassign(wf_id: str, body: ActionBody) -> dict[str, Any]:
+    req = ReassignRequest(body.to_analyst, body.analyst_id, body.reason)
+    return await _update(wf_id, WF.reassign, req)
+
+
+@app.post("/api/cases/{wf_id}/park", response_model=Case)
+async def park(wf_id: str, body: ActionBody) -> dict[str, Any]:
+    """Park for `seconds` on a durable timer; the approval SLA does not run meanwhile."""
+    return await _update(wf_id, WF.park, ParkRequest(body.seconds, body.analyst_id, body.reason))
+
+
+@app.post("/api/cases/{wf_id}/unpark", response_model=Case)
+async def unpark(wf_id: str, body: ActionBody) -> dict[str, Any]:
+    return await _update(wf_id, WF.unpark, body.analyst_id)
+
+
+@app.post("/api/cases/{wf_id}/ask", response_model=Accepted)
+async def ask(wf_id: str, body: ActionBody) -> dict[str, Any]:
+    """Returns once the Workflow accepts the question: the agent runs as a child Workflow and
+    its answer lands in the case's `questions[]` (poll GET /api/cases/{wf_id})."""
+    handle = (await client()).get_workflow_handle(wf_id)
+    try:
+        await handle.start_update(
+            WF.ask,
+            AskRequest(body.question, body.analyst_id),
+            wait_for_stage=WorkflowUpdateStage.ACCEPTED,
+        )
+    except WorkflowUpdateFailedError as err:
+        raise HTTPException(409, str(err.cause or err)) from err
+    except RPCError as err:
+        raise HTTPException(409, err.message) from err
+    return {"accepted": True}
+
+
+@app.get("/api/intake", response_model=Intake)
 async def intake_stats() -> dict[str, Any]:
     """The intake loop's counters (a Query) plus the queue depth, for the intake panel."""
     c, settings = await client(), Settings.from_env()
@@ -279,7 +339,7 @@ async def codec_endpoint(op: str, request: Request) -> Response:
     )
 
 
-@app.get("/api/report")
+@app.get("/api/report", response_model=Report)
 async def report() -> dict[str, Any]:
     """The shift-report Schedule: when it runs next, and what its latest run found."""
     c = await client()
@@ -305,40 +365,42 @@ async def report() -> dict[str, Any]:
     }
 
 
-@app.post("/api/report")
+@app.post("/api/report", response_model=Message)
 async def run_report() -> dict[str, str]:
     """'Run now': trigger the Schedule once, exactly as if its time had come."""
     await (await client()).get_schedule_handle(SCHEDULE_ID).trigger()
     return {"message": f"triggered {SCHEDULE_ID}"}
 
 
-@app.post("/api/seed")
+@admin.post("/api/seed", response_model=Pushed)
 async def seed(body: SeedBody | None = None) -> dict[str, int]:
+    """Push the 8 seed alerts ({prefix}-1001..1007, then 1001 again as a duplicate)."""
     return {"pushed": await Chaos(Settings.from_env()).seed((body or SeedBody()).prefix)}
 
 
-@app.post("/api/alerts")
+@admin.post("/api/alerts", response_model=AlertRef)
 async def push_alert(body: AlertBody) -> dict[str, str]:
     """Put one alert on the queue (what a SIEM would do). Intake opens case-{alert_id}."""
     await Chaos(Settings.from_env()).push(body.alert_id, body.scenario, body.approval_timeout_s)
     return {"case_id": f"case-{body.alert_id}"}
 
 
-@app.post("/api/caption")
+@admin.post("/api/caption", response_model=Caption)
 async def set_caption(body: CaptionBody) -> dict[str, Any]:
     """The demo director narrates here; the console shows it as a banner."""
     _caption.update(body.model_dump(), at=datetime.now().astimezone().isoformat())
     return _caption
 
 
-@app.get("/api/caption")
+@app.get("/api/caption", response_model=Caption)
 async def get_caption() -> dict[str, Any]:
     return _caption
 
 
-@app.post("/api/chaos")
+@admin.post("/api/chaos", response_model=Message)
 async def chaos(body: ChaosBody) -> dict[str, str]:
-    """Break something on purpose; Temporal's handling shows up on the case timelines."""
+    """Break something on purpose; Temporal's handling shows up on the case timelines.
+    `worker` answers 409 when the worker runs in another process (see /api/meta)."""
     if body.target == "worker":
         if _supervisor is None:
             raise HTTPException(409, "worker runs in another process: docker compose kill worker")
@@ -354,7 +416,7 @@ async def chaos(body: ChaosBody) -> dict[str, str]:
     return {"message": await tools.outage(body.target, body.seconds, body.code)}
 
 
-@app.get("/api/cases/{wf_id}/history")
+@app.get("/api/cases/{wf_id}/history", response_model=History, response_model_exclude_unset=True)
 async def history(wf_id: str) -> dict[str, Any]:
     """Workflow event history, shaped as Gantt bars for the event timeline."""
     c = await client()
@@ -373,7 +435,7 @@ async def history(wf_id: str) -> dict[str, Any]:
     }
 
 
-@app.post("/api/demo/{name}")
+@app.post("/api/demo/{name}", response_model=CaseRef)
 async def start_demo(name: str) -> dict[str, str]:
     """Self-demo: run a named simulation in the background; the UI watches its real history."""
     sim, settings, c = SIMULATIONS[name], Settings.from_env(), await client()
@@ -388,6 +450,9 @@ async def start_demo(name: str) -> dict[str, str]:
 
 async def _demo_sleep(seconds: float) -> None:
     await asyncio.sleep(2.5 if seconds == 0 else max(seconds, 1.0))  # watchable pace
+
+
+app.include_router(admin)
 
 
 def serve(with_worker: bool) -> None:

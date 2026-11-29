@@ -2,7 +2,7 @@
 
 A lean Temporal Python SDK app: a **SOC console** where alerts arrive on a queue, each becomes a durable case Workflow, AI agents investigate (triage, an Evidence loop and a parallel Threat loop, a disposition), and analysts work the case: reassign it, park it, ask an agent a follow-up, approve or reject. The SOAR submit is exactly-once. A chaos panel breaks the queue, Splunk, Grok, SOAR or the worker on demand, so you can watch Temporal absorb it on a live event timeline.
 
-Read this quickstart first. Then [DEMO.md](DEMO.md) (the presenter runbook), [CODE_TOUR.md](CODE_TOUR.md) (learn Temporal in ten short lessons, using this code) and [CHECKLIST_MAPPING.md](CHECKLIST_MAPPING.md) (requirement → code → test). Design notes: [DESIGN.md](DESIGN.md) (v1) and [DESIGN-v2.md](DESIGN-v2.md) (the console slice).
+Read this quickstart first. Then [DEMO.md](DEMO.md) (the presenter runbook), [docs/API.md](docs/API.md) (the published HTTP contract), [CODE_TOUR.md](CODE_TOUR.md) (learn Temporal in ten short lessons, using this code) and [CHECKLIST_MAPPING.md](CHECKLIST_MAPPING.md) (requirement → code → test). Design notes: [DESIGN.md](DESIGN.md) (v1) and [DESIGN-v2.md](DESIGN-v2.md) (the console slice).
 
 Everything runs in **fixture mode** by default: Mock Grok replays recorded model turns, and Splunk, SOAR and the alert queue are local mocks. No API key, no spend.
 
@@ -13,22 +13,27 @@ Everything runs in **fixture mode** by default: Mock Grok replays recorded model
 ```bash
 temporal server start-dev                       # terminal 1, Temporal UI on :8233
 uv sync                                         # or: pip install -e . pytest pytest-asyncio
-uv run python -m soc api --with-worker          # terminal 2: console on :8080, worker + 4 mocks in-process
+SOC_ADMIN=1 uv run python -m soc api --with-worker   # terminal 2: console :8080, worker + 4 mocks in-process
 uv run python -m soc seed                       # terminal 3: push 8 alerts (one is a duplicate)
 ```
 
 Open http://localhost:8080. **Cases** is the console (pick who you are top right; *My cases* / *All cases*; filters). **Alert intake** shows the intake loop. **Self demo** runs the five narrated scenarios. **⚡ Chaos** opens the chaos panel.
 
-### Let the demo director drive
+`SOC_ADMIN=1` turns on the admin routes the *Seed* button, the chaos panel and outside demo tools use (they answer 403 without it). See [docs/API.md](docs/API.md).
+
+### Let the demo director drive (separate repo)
+
+The scripted presenter tour lives in its own project, **[vihag/temporal-soc-demo](https://github.com/vihag/temporal-soc-demo)**. It is a black-box client: it uses only this app's published HTTP API ([`contracts/openapi.json`](contracts/openapi.json)), never imports `soc`, and never talks to Temporal directly. With the console running:
 
 ```bash
-uv run python -m soc demo run                   # plays demo/runbook.yaml; captions appear in the console
-uv run python -m soc demo run --fast            # same runbook, no pauses: the end-to-end check (~1 min)
+git clone https://github.com/vihag/temporal-soc-demo && cd temporal-soc-demo
+uv run soc-demo run                              # captions appear in the console
+uv run soc-demo run --fast                       # no pauses: the end-to-end check
 ```
 
-The runbook is plain YAML: `seed`, `alert`, `chaos`, `act` (an analyst Update), `wait_until`, `wait_list` (a Visibility query), `run_report` (trigger the Schedule), `assert_case`, `assert_history`, `assert_intake`, `caption`, `pause`. `tests/test_e2e.py` plays it on a real dev server in CI.
+Its CI checks out this repo, starts it, and plays the whole runbook (chaos included).
 
-`make help` lists shortcuts: `make dev`, `make api`, `make seed`, `make demo`, `make demo-fast`, `make test`, `make lint`, `make cloud`.
+`make help` lists shortcuts: `make dev`, `make api`, `make seed`, `make test`, `make lint`, `make contract`, `make cloud`.
 
 ## Quickstart (Docker Compose)
 
@@ -53,7 +58,7 @@ uv run python -m soc ask case-SPL-2026-1003 "Any exemption tickets for this user
 uv run python -m soc decide case-SPL-2026-1001 approve --analyst vihag --rationale "matches"
 uv run python -m soc simulate --all                           # five narrated self-driving scenarios
 uv run python -m soc worker                                   # a standalone worker (also starts intake)
-uv run pytest -q                                              # 33 tests: time-skipping + one e2e on a dev server
+uv run pytest -q                                              # 36 tests: time-skipping + one HTTP e2e on a dev server
 ```
 
 To run every process separately: `python -m services.mock_splunk` (:8001), `mock_soar` (:8002), `mock_grok` (:8003), `mock_queue` (:8004), then `python -m soc worker` and `python -m soc api`.

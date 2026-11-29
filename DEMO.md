@@ -6,7 +6,7 @@ About 20 minutes of a 20–30 minute Temporal SA review. The story is how Tempor
 
 ```bash
 temporal server start-dev                       # or Temporal Cloud via TEMPORAL_PROFILE
-uv run python -m soc api --with-worker          # console :8080, worker + mocks in-process
+SOC_ADMIN=1 uv run python -m soc api --with-worker   # console :8080, worker + mocks, admin API on
 ```
 
 - Open http://localhost:8080 and http://localhost:8233 (Temporal UI) side by side.
@@ -14,7 +14,7 @@ uv run python -m soc api --with-worker          # console :8080, worker + mocks 
 - Know the cast: analysts **vihag**, **aisha**, **ben** (the switcher, top right; no auth).
 - Optional opener: the **Self demo** tab (`/#demo=activity_failure_retry`): the real `workflow.py` with the live line highlighted, next to the Gantt.
 
-**Hands-free option**: `uv run python -m soc demo run` plays this whole table from [`demo/runbook.yaml`](demo/runbook.yaml), with a caption banner in the console at each step. Talk over it, or pause it with Ctrl-C and drive by hand. `--fast` is the same run as an end-to-end check.
+**Hands-free option**: the demo director lives in its own repo, [vihag/temporal-soc-demo](https://github.com/vihag/temporal-soc-demo). `uv run soc-demo run` there plays this whole table from its `runbooks/tour.yaml`, with a caption banner in the console at each step, using only the app's published API ([docs/API.md](docs/API.md)). Talk over it, or stop it with Ctrl-C and drive by hand. `--fast` is the same run as an end-to-end check.
 
 ## The run (≈ 20 min)
 

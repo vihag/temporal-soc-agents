@@ -129,25 +129,29 @@ Alerts arrive on an SQS-like queue. [`IntakeWorkflow`](src/soc/intake.py#L27) is
 
 ## Lesson 9: Production features: search attributes, Schedules, versioning, codec
 
-- **Search attributes** ([`visibility.py`](src/soc/visibility.py#L19)): each case [upserts](src/soc/workflow.py#L184) `CaseStatus`, `Assignee`, `Severity`. The case queue is then **one Visibility query** ([`case_query`](src/soc/visibility.py#L38), run by [`list_cases`](src/soc/api.py#L138)) instead of one Query per case. The console shows the query under the filters. The same query works in the Temporal UI.
+- **Search attributes** ([`visibility.py`](src/soc/visibility.py#L19)): each case [upserts](src/soc/workflow.py#L184) `CaseStatus`, `Assignee`, `Severity`. The case queue is then **one Visibility query** ([`case_query`](src/soc/visibility.py#L38), run by [`list_cases`](src/soc/api.py#L178)) instead of one Query per case. The console shows the query under the filters. The same query works in the Temporal UI.
 - **Schedules** ([`report.py`](src/soc/report.py#L35)): a shift report every 8 hours. A Schedule is durable cron owned by the server, with [overlap = SKIP](src/soc/report.py#L53). *Run now* on the Alert intake tab triggers it.
 - **Versioning**: escalation now also pages a backup analyst. Cases already running recorded their history without that step, so the new step sits behind [`workflow.patched`](src/soc/workflow.py#L153). New runs record a marker and page. Old histories replay without it. `tests/histories/` holds histories from the previous release, and CI replays them.
-- **Payload codec** ([`EncryptionCodec`](src/soc/codec.py#L28)): with `SOC_CODEC_KEY` set, alerts, prompts and answers are AES-GCM encrypted before they leave the process. The server stores only ciphertext. The console decrypts, and [`/codec`](src/soc/api.py#L269) lets the Temporal UI decrypt too.
-- **Metrics**: `METRICS_BIND=0.0.0.0:9464` serves SDK metrics for Prometheus ([`_runtime`](src/soc/settings.py#L76)).
-- **Cloud**: [`connect()`](src/soc/settings.py#L62) reads Temporal's standard env config, so Cloud is configuration only. See [`docs/CLOUD.md`](docs/CLOUD.md) and `make cloud`.
+- **Payload codec** ([`EncryptionCodec`](src/soc/codec.py#L28)): with `SOC_CODEC_KEY` set, alerts, prompts and answers are AES-GCM encrypted before they leave the process. The server stores only ciphertext. The console decrypts, and [`/codec`](src/soc/api.py#L329) lets the Temporal UI decrypt too.
+- **Metrics**: `METRICS_BIND=0.0.0.0:9464` serves SDK metrics for Prometheus ([`_runtime`](src/soc/settings.py#L77)).
+- **Cloud**: [`connect()`](src/soc/settings.py#L63) reads Temporal's standard env config, so Cloud is configuration only. See [`docs/CLOUD.md`](docs/CLOUD.md) and `make cloud`.
 - [`bootstrap()`](src/soc/worker.py#L102) runs the one-time setup (search attributes, intake, schedule). It is idempotent, so any process may run it.
 
-*Proved by*: `test_versioning.py` (both tests), `test_codec.py`, and the e2e runbook (`wait_list` on the PARKED filter, `run_report`).
+*Proved by*: `test_versioning.py` (both tests), `test_codec.py`, `test_e2e.py` (the SUBMITTED filter), and the black-box runbook in [temporal-soc-demo](https://github.com/vihag/temporal-soc-demo) (`wait_list` on the PARKED filter, `run_report`).
 
 ---
 
-## Lesson 10: The demo, as code
+## Lesson 10: The demo, as a client of a published API
 
-[`Director`](src/soc/director.py#L54) plays [`demo/runbook.yaml`](demo/runbook.yaml), a list of steps (`seed`, `chaos`, `act`, `wait_until`, `assert_history`, `run_report`, `caption`…) that call the console's HTTP API, the same one the UI uses. Normal speed shows captions in the console. `--fast` is the end-to-end test in CI (`tests/test_e2e.py`, a real dev server).
+The app publishes one contract: its HTTP API, exported to [`contracts/openapi.json`](contracts/openapi.json) and explained in [`docs/API.md`](docs/API.md). Response shapes live in [`contract.py`](src/soc/contract.py#L17); the case `Status` enum is part of it. `tests/test_contract.py` fails if the code and the exported file disagree, so every contract change is a visible diff.
+
+The demo director lives in its own repo, [vihag/temporal-soc-demo](https://github.com/vihag/temporal-soc-demo). It never imports `soc` and never talks to Temporal: it plays a YAML runbook (`seed`, `chaos`, `act`, `wait_until`, `assert_history`, `run_report`, `caption`…) against this API, pins a copy of `openapi.json`, and refuses to run if the live app drifted from it. Its CI checks out this repo, starts it, and plays the whole runbook: a black-box end-to-end test.
+
+The hooks a demo needs (seed alerts, push one alert, break a dependency, show a caption) are the [`admin`](src/soc/api.py#L98) routes. They answer 403 unless the app runs with `SOC_ADMIN=1` (`make api` and `compose.yml` set it), so a production-like deployment does not expose them.
 
 ```bash
-uv run python -m soc demo run          # or: make demo
-uv run python -m soc demo run --fast   # or: make demo-fast
+SOC_ADMIN=1 uv run python -m soc api --with-worker     # this repo (or: make api)
+uv run soc-demo run --base-url http://127.0.0.1:8080   # in temporal-soc-demo; --fast = the e2e
 ```
 
 ---
@@ -179,5 +183,6 @@ What Temporal does **not** do for you: make your side effects idempotent (that i
 | `test_versioning.py` | Previous-release histories replay; new runs take the patched branch; model calls use the `-llm` queue |
 | `test_codec.py` | History holds ciphertext; the console decrypts; codec endpoint round trip |
 | `test_api.py`, `test_soar.py` | History → timeline bars; actions through validators; SOAR uniqueness |
-| `test_e2e.py` | The whole presenter runbook on a real dev server: search attributes, Schedule, chaos |
+| `test_e2e.py` | Over HTTP on a real dev server: queue → intake → case, a worker crash, approve → SOAR, a Visibility filter |
+| `test_contract.py` | `contracts/openapi.json` matches the code; the `Status` enum is published; admin routes are off by default |
 | `test_docs.py` | This tour's line links are current |

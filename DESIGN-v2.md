@@ -13,7 +13,7 @@ v1 (`main` @ `3b122db`) stays the base: one `CaseInvestigationWorkflow` per aler
 | 5 | **Ask-an-agent** | From the case page: "pull 7 more days of Splunk logins for host X", "this week's exemption tickets for user Y". Update `ask` starts **`AskAgentWorkflow`** (a child), an agentic loop over tools including two new ones: `search_logins` and `lookup_exemptions` (a mock exemption-ticket endpoint). Its findings and evidence attach to the case timeline | **Child Workflow** with its own history, an **async Update handler** that awaits the child, `workflow.all_handlers_finished` (a case never closes under a running question) |
 | 6 | **Mock Grok** `services/mock_grok.py` | An OpenAI-compatible `/v1/chat/completions` that replays the recorded fixture turns. **Fixture mode now goes through the real `GrokClient` HTTP path.** It replaces `FixtureLLMClient` (fewer lines) | Makes model failures (5xx, 429 + `Retry-After`) real, so self-healing and backoff are visible |
 | 7 | **Chaos panel** (UI + `soc chaos …`) | Queue down N s · Splunk down N s · Grok down N s · Grok rate-limited N s · worker down N s (in-process worker in `api --with-worker`; with Compose, `docker compose kill worker`) · inject an SLA-breach alert (20 s approval SLA) | Activity retries/backoff, `next_retry_delay`, worker crash → replay, timer → `ESCALATED`. Each is visible on the right-hand Temporal timeline |
-| 8 | **Seed + runbook** | `soc seed` pushes 8 alerts, including one duplicate. `DEMO.md` becomes a step-by-step runbook | — |
+| 8 | **Seed + runbook** | `soc seed` pushes 8 alerts, including one duplicate. `DEMO.md` becomes a step-by-step runbook. The scripted director now lives in [temporal-soc-demo](https://github.com/vihag/temporal-soc-demo) and uses only the published API (`contracts/openapi.json`; admin routes behind `SOC_ADMIN=1`) | — |
 
 All mocks share one outage switch: `POST /admin/outage {"seconds": N, "code": 503|429}` on `services/common.JsonHandler`.
 
@@ -78,6 +78,7 @@ Schedules, search attributes / visibility queries for the queue, Worker Versioni
 - **Tests**: time-skipping skips retry backoff, so outage tests use `fail_next` (fail exactly N requests) instead of wall-clock outages. The endless intake loop runs on its own throwaway test server, so its timers cannot interfere with the other tests.
 - **Size**: `src/soc` is 2,222 lines and `services/` 335 (2,557 total, 2,099 non-blank), excluding tests (≈620) and the UI (≈340).
 - **Size after v3**: `src/soc` is 2881 lines (2380 non-blank), `services/` 335; tests ≈737, UI ≈360. Under the 3,000-line soft cap for `src/soc`.
+- **Demo split**: the director and runbook moved to [temporal-soc-demo](https://github.com/vihag/temporal-soc-demo), a black-box client of the published contract (`contracts/openapi.json`, `docs/API.md`). `src/soc` gained `contract.py` (response models) and lost `director.py`; see `wc -l src/soc/*.py` for the current size.
 
 ## 8. Temporal-complete: built in v3, and what is still missing
 

@@ -1,5 +1,5 @@
 # Shortcuts for the commands in README.md. Fixture mode by default: Mock Grok, no key, $0.
-.PHONY: help dev api seed demo demo-fast worker test lint cloud
+.PHONY: help dev api seed worker test lint contract cloud
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*##/\t/'
@@ -7,23 +7,20 @@ help:  ## list targets
 dev:  ## Temporal dev server on :7233, UI on :8233 (terminal 1)
 	temporal server start-dev
 
-api:  ## console :8080 + worker + mocks in one process (terminal 2)
-	uv run python -m soc api --with-worker
+api:  ## console :8080 + worker + mocks in one process, admin API on (terminal 2)
+	SOC_ADMIN=1 uv run python -m soc api --with-worker
 
 seed:  ## push the 8 demo alerts onto the queue
 	uv run python -m soc seed
 
-demo:  ## play demo/runbook.yaml with captions in the console
-	uv run python -m soc demo run
-
-demo-fast:  ## the same runbook, no pauses (the e2e check)
-	uv run python -m soc demo run --fast
-
 worker:  ## a standalone worker (scale out by running more)
 	uv run python -m soc worker
 
-test:  ## the whole suite: time-skipping tests + one e2e on a local dev server
+test:  ## the whole suite: time-skipping tests + one HTTP e2e on a local dev server
 	uv run pytest -q
+
+contract:  ## re-export the published API contract (contracts/openapi.json) after an API change
+	uv run python scripts/export_openapi.py
 
 lint:  ## what CI runs besides the tests
 	uv run ruff check . && uv run ruff format --check . && uv run mypy src services

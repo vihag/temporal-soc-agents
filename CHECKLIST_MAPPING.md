@@ -69,11 +69,11 @@ Cite them in contracts, PR descriptions, and `DEMO.md`. If a feature has no must
 
 | ID | Primitive | Where in code | Test (time-skipping) | Demo moment |
 | --- | --- | --- | --- | --- |
-| V1 | Queue intake as a long-running Workflow; child Workflow per alert, `ParentClosePolicy.ABANDON` | `src/soc/intake.py` `IntakeWorkflow._open_case` | `test_v2.py::test_intake_round_robin_duplicate_and_queue_outage` | Runbook step 1 |
+| V1 | Queue intake as a long-running Workflow; child Workflow per alert, `ParentClosePolicy.ABANDON` | `src/soc/intake.py` `IntakeWorkflow._open_case` | `test_v2.py::test_intake_round_robin_duplicate_and_queue_outage` | DEMO.md step 1 |
 | V2 | Duplicate alert = no-op via Workflow-id uniqueness (`REJECT_DUPLICATE`, `WorkflowAlreadyStartedError`) | `intake.py` | same test (`duplicates == 1`) | Intake: *Duplicates ignored* |
 | V3 | Queue outage: unlimited-retry Activity, producers keep enqueueing, drained on recovery | `activities.receive_alerts`, `services/mock_queue.py` (`always_up`) | same test (`attempt > 1`, queue empty) | Chaos *Queue down* |
 | V4 | Continue-as-new carrying state (round-robin pointer, counters) | `IntakeWorkflow.run` | `test_intake_continues_as_new_and_keeps_counters` | Temporal UI: `alert-intake` runs |
-| V5 | Roster and round-robin auto-assign | `models.ROSTER`, `intake.py` | intake test (`vihag, aisha, ben`) | Runbook step 2 |
+| V5 | Roster and round-robin auto-assign | `models.ROSTER`, `intake.py` | intake test (`vihag, aisha, ben`) | DEMO.md step 2 |
 | V6 | `reassign` Update + validator; the new analyst continues at the same step | `workflow.py` `reassign` | `test_reassign_moves_the_case_to_the_new_analyst`, `test_api.py::test_actions_go_through_update_validators` | Step 5 |
 | V7 | Park/snooze: durable timer (`timeout_summary="park timer"`), SLA paused, auto-resume or `unpark` Update | `workflow.py` `_stay_parked`, `park`, `unpark` | `test_park_timer_resumes_and_sla_does_not_run_while_parked` | Step 6 |
 | V8 | Ask-an-agent: Update → child `AskAgentWorkflow` → agent loop with tools incl. `lookup_exemptions` | `workflow.py` `ask`, `AskAgentWorkflow`; `agents.InvestigatorAgent`; `tools.LookupExemptions` | `test_ask_agent_runs_as_child_and_attaches_findings` | Step 7 |
@@ -86,12 +86,13 @@ Cite them in contracts, PR descriptions, and `DEMO.md`. If a feature has no must
 
 | ID | Primitive | Where in code | Test | Demo moment |
 | --- | --- | --- | --- | --- |
-| T1 | Custom search attributes (`CaseStatus`, `Assignee`, `Severity`) + memo; the case queue is a Visibility list query | `src/soc/visibility.py`, `workflow._index`, `api.list_cases` | e2e runbook `wait_list` (PARKED filter) | The query under the Cases filters |
-| T2 | Schedule (every 8h, overlap SKIP) starting `ShiftReportWorkflow`; trigger = *Run now* | `src/soc/report.py`, `activities.shift_report`, `api.report` | e2e runbook `run_report` | Alert intake → *Shift report* |
+| T1 | Custom search attributes (`CaseStatus`, `Assignee`, `Severity`) + memo; the case queue is a Visibility list query | `src/soc/visibility.py`, `workflow._index`, `api.list_cases` | `test_e2e.py` (SUBMITTED filter); temporal-soc-demo runbook `wait_list` (PARKED) | The query under the Cases filters |
+| T2 | Schedule (every 8h, overlap SKIP) starting `ShiftReportWorkflow`; trigger = *Run now* | `src/soc/report.py`, `activities.shift_report`, `api.report` | temporal-soc-demo runbook `run_report` | Alert intake → *Shift report* |
 | T3 | Versioning: `workflow.patched("page-backup-on-escalation")`; replay of previous-release histories | `workflow._wait_for_analyst`, `tests/histories/` | `test_versioning.py` (both) | SLA case: third `notify` bar |
 | T4 | Separate task queue for model calls with `max_task_queue_activities_per_second` | `activities.call`, `worker.SocWorker` | `test_versioning.py::test_new_escalations_take_the_patched_branch` (queue name) | Temporal UI task queues |
 | T5 | Payload codec (AES-GCM) + codec endpoint for the Temporal UI | `src/soc/codec.py`, `api.codec_endpoint`, `settings.connect` | `test_codec.py` | `SOC_CODEC_KEY=… make api` |
 | T6 | SDK metrics (Prometheus) | `settings._runtime` | manual (`curl :9464/metrics`) | — |
 | T7 | Cloud readiness: env config, `make cloud`, SA registration, codec on Cloud | `Makefile`, `docs/CLOUD.md` | `make cloud` without vars exits 2 | — |
-| T8 | Idempotent namespace bootstrap (search attributes, intake, schedule) | `worker.bootstrap` | e2e | — |
+| T8 | Idempotent namespace bootstrap (search attributes, intake, schedule) | `worker.bootstrap` | `test_e2e.py` | — |
+| T9 | Published HTTP contract (OpenAPI + `Status` enum); admin routes behind `SOC_ADMIN=1`; demo director in a separate black-box repo | `src/soc/contract.py`, `api.admin_only`, `contracts/openapi.json`, `docs/API.md` | `test_contract.py`; temporal-soc-demo CI (pinned contract + full runbook) | `soc-demo run` captions |
 | — | Not built, documented: continue-as-new for cases, Nexus, multi-region | `docs/CLOUD.md` § How it would extend | — | Q&A |
